@@ -30,9 +30,15 @@ environment:
   authenticated join endpoint directs callers back to Google sign-in.
 - Keep the organization's join mode **Closed** to require a shareable code or a
   pending email invitation for new members. Existing members can log in normally.
-- The group is resolved from the supplied code or the code UUID stored on a
+- New shareable codes use LearnHouse 2.0 database grants, limits and expiry.
+  Only new members take their role, groups and courses from a shareable code.
+  Reopening a new code leaves an existing employee's access unchanged.
+  Use personal invitations or group administration to grant additional access.
+- Personal links at `/signup?invite=...` use the v2 verified-address flow with
+  Google sign-in and second-factor completion.
+- For legacy Redis links the group is resolved from the supplied code or the code UUID stored on a
   pending email invitation, and must belong to the same organization.
-- Group assignment is idempotent. Reopening a valid code link also applies its
+- Group assignment is idempotent. Reopening a valid legacy code link also applies its
   mapped group to an existing member. A group-write failure is reported and the
   email invitation remains pending for retry.
 - Accepted email invitations are not reapplied on ordinary login, so removing a

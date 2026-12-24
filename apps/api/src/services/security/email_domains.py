@@ -48,6 +48,8 @@ def enforce_invite_session(current_user) -> None:
     """Personal and inbox invitations require a Google session on Workspace installs."""
     from src.security.session_context import AUTH_METHOD_GOOGLE, get_session_provenance
 
+    if not os.environ.get("LEARNHOUSE_GOOGLE_WORKSPACE_DOMAIN", "").strip():
+        return
     enforce_allowed_email_domain(current_user.email)
     provenance = get_session_provenance()
     if not provenance or provenance.amr != AUTH_METHOD_GOOGLE:

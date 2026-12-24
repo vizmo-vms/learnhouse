@@ -1092,14 +1092,12 @@ async def third_party_login(
             code_claimed=_code_claimed,
         )
 
-    if _invite_code_data and user.id is not None and not (_issue and _issue.mfa_required):
-        # Existing employees may reopen a group link without changing their role.
-        # The legacy email stays pending until the group write succeeds.
-        from src.services.orgs.invites import apply_employee_groups
-        await apply_employee_groups(
-            request, db_session, user.id, org_id, _invite_code_data,
-            existing_member=_was_member,
-        )
+    if (
+        _invite_code_data and _invite_code_data.get("source") != "db"
+        and _invite_code_data.get("usergroup_id") and user.id is not None
+    ):
+        from src.services.orgs.invites import apply_legacy_invite_group
+        await apply_legacy_invite_group(request, db_session, user.id, _invite_code_data["usergroup_id"])
 
     if _consume_invite_key:
         from src.services.orgs.invites import mark_org_invitation_accepted

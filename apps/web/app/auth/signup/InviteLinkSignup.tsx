@@ -109,7 +109,7 @@ export function InviteLinkInvalid({ org: propOrg }: { org?: any }) {
  * account signs in on this page and joins; someone signed in as the invited
  * address joins at once. Never the LearnHouse org picker.
  */
-export default function InviteLinkSignup({ token, org: propOrg }: { token: string; org?: any }) {
+export default function InviteLinkSignup({ token, org: propOrg, googleOnly = false }: { token: string; org?: any; googleOnly?: boolean }) {
   const { t } = useTranslation()
   const { track } = useLHAnalytics('public')
   const session = useLHSession() as any
@@ -226,7 +226,7 @@ export default function InviteLinkSignup({ token, org: propOrg }: { token: strin
   }, [phase, accessToken, token, session, goToOrg, t, track])
 
   const allowed = React.useMemo(() => getAllowedAuthMethods(inviteOrg), [inviteOrg])
-  const passwordAllowed = false // Vizmo accounts are created through Google only.
+  const passwordAllowed = !googleOnly && allowed.has('password')
   const googleAllowed = allowed.has('google')
   const customFields = React.useMemo<SignupFieldItem[]>(() => readSignupFields(inviteOrg), [inviteOrg])
   const backHere = `/signup?invite=${token}`
@@ -383,6 +383,11 @@ export default function InviteLinkSignup({ token, org: propOrg }: { token: strin
     return (
       <div data-testid="invite-link-error">
         <AuthNotice tone="danger">{error}</AuthNotice>
+        {googleOnly && googleAllowed && (
+          <AuthProviderButton onClick={continueWithGoogle} icon={<GoogleMark />} className="mt-5">
+            {t('auth.sign_in_with_google')}
+          </AuthProviderButton>
+        )}
         {/* Joining waits for a verified address: offer the email again. */}
         {errorCode === 'INVITE_VERIFY_EMAIL' && sessionEmail && (
           <div className="mt-3 text-[13px] text-neutral-500">
@@ -459,6 +464,24 @@ export default function InviteLinkSignup({ token, org: propOrg }: { token: strin
       )}
     </>
   )
+
+  if (googleOnly) {
+    return (
+      <div data-testid="invite-link-google">
+        <AuthHeading
+          title={t('auth.invite_link.signin_title', { org: orgName, defaultValue: 'Join {{org}}' })}
+          description={t('auth.google_invite_hint', { defaultValue: 'Use your work Google account to accept this invitation.' })}
+        />
+        {joiningAs}
+        {error && <AuthNotice tone="danger" className="mt-5">{error}</AuthNotice>}
+        {googleAllowed ? (
+          <AuthProviderButton onClick={continueWithGoogle} icon={<GoogleMark />} className="mt-5">
+            {t('auth.sign_in_with_google')}
+          </AuthProviderButton>
+        ) : <AuthNotice tone="info" className="mt-5">{t('auth.no_sign_up_method_available')}</AuthNotice>}
+      </div>
+    )
+  }
 
   if (phase === 'signin') {
     return (

@@ -153,7 +153,7 @@ def _as_public(user):
     return _public(user)
 
 
-async def test_existing_employee_reopening_code_only_gets_groups(world, mock_request, db):
+async def test_v2_code_keeps_existing_employee_access(world, mock_request, db):
     from src.db.usergroup_user import UserGroupUser
 
     await _signup_mode(db, world.org, "inviteOnly")
@@ -165,6 +165,6 @@ async def test_existing_employee_reopening_code_only_gets_groups(world, mock_req
     groups = (await db.execute(select(UserGroupUser.usergroup_id).where(
         UserGroupUser.user_id == user.id, UserGroupUser.org_id == world.org.id,
     ))).scalars().all()
-    assert groups == [1]
+    assert groups == []
     assert (await _membership(db, user.id, world.org.id)).role_id == 2
     assert (await db.execute(select(OrgInviteCode))).scalars().one().uses == 0

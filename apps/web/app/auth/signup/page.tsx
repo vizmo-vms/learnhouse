@@ -19,7 +19,7 @@ export default async function SignUp({ searchParams }: {
     return (
       <AuthLayout org={org}>
         <Suspense>
-          {token ? <InviteLinkSignup token={token} org={org} /> : <InviteLinkInvalid org={org} />}
+          {token ? <InviteLinkSignup token={token} org={org} googleOnly /> : <InviteLinkInvalid org={org} />}
         </Suspense>
       </AuthLayout>
     )

@@ -129,6 +129,11 @@ async def resolve_org_invitation(request, org, email, invite_code, current_user,
         if not code_data:
             raise HTTPException(status_code=400, detail="Invite code is incorrect")
 
+    # V2 codes have their own cap, group, enrollment and role handling.
+    # They never consume an unrelated legacy invitation.
+    if code_data and code_data.get("source") == "db":
+        return code_data, None
+
     pending_key = None
     redis_url = (config or get_learnhouse_config()).redis_config.redis_connection_string
     if redis_url:
@@ -339,28 +344,13 @@ async def send_invite_email(
         return False
 
 
-async def apply_employee_groups(request, db_session, user_id, org_id, code_data, *, existing_member):
+async def apply_legacy_invite_group(request, db_session, user_id, group_id):
+    """Finish a validated Redis invitation before marking it accepted."""
     from src.db.users import InternalUser
     from src.services.users.usergroups import add_users_to_usergroup
 
     try:
-        if code_data.get("source") == "db":
-            if not existing_member:
-                return  # apply_invite_code handles all grants for new members
-            from src.db.org_invitations import OrgInviteCode
-            from src.services.orgs.invitations.apply import _grant_groups
-            from src.services.orgs.invitations.codes import code_status
-
-            code = await db_session.get(OrgInviteCode, code_data["id"])
-            if code is None or code.org_id != org_id or code_status(code) != "active":
-                raise HTTPException(status_code=403, detail="Invalid organization invitation")
-            groups = await _grant_groups(db_session, org_id, user_id, code.usergroup_ids, "code", code.created_by_user_id)
-            if groups:
-                await db_session.commit()
-        elif code_data.get("usergroup_id"):
-            await add_users_to_usergroup(
-                request, db_session, InternalUser(id=0), int(code_data["usergroup_id"]), str(user_id),
-            )
+        await add_users_to_usergroup(request, db_session, InternalUser(id=0), int(group_id), str(user_id))
     except Exception:
         await db_session.rollback()
         logger.exception("Could not attach OAuth user to invite usergroup")
