@@ -1,5 +1,6 @@
 import { ChartLine } from '@phosphor-icons/react'
 import type { SearchMeta } from '@/lib/dashboard-search/types'
+import { getDeploymentMode } from '@services/config/config'
 import { isOrgAnalyticsAvailable } from '@ee/components/Analytics/availability'
 
 export const searchMeta: SearchMeta = {
@@ -10,5 +11,5 @@ export const searchMeta: SearchMeta = {
   icon: ChartLine,
   href: '/dash/analytics',
   group: 'analytics',
-  available: isOrgAnalyticsAvailable,
+  available: () => getDeploymentMode() === 'oss' || isOrgAnalyticsAvailable(),
 }

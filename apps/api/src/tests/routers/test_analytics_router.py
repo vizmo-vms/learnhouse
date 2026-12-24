@@ -172,12 +172,12 @@ class TestAnalyticsHelpers:
             result.scalars.return_value = scalars
             return result
 
-        with patch("src.routers.analytics.is_user_superadmin", new_callable=AsyncMock, return_value=True):
+        with patch("src.routers.analytics.is_user_backoffice_staff", new_callable=AsyncMock, return_value=True):
             await _verify_org_membership(1, 10, db)
             await _verify_org_admin(1, 10, db)
 
         db.execute.return_value = _make_execute_result(first_result=None)
-        with patch("src.routers.analytics.is_user_superadmin", new_callable=AsyncMock, return_value=False):
+        with patch("src.routers.analytics.is_user_backoffice_staff", new_callable=AsyncMock, return_value=False):
             with pytest.raises(HTTPException, match="Not a member"):
                 await _verify_org_membership(1, 10, db)
 
@@ -186,19 +186,19 @@ class TestAnalyticsHelpers:
             _make_execute_result(first_result=membership),
             _make_execute_result(first_result=SimpleNamespace(rights={"organizations": {"action_update": True}})),
         ]
-        with patch("src.routers.analytics.is_user_superadmin", new_callable=AsyncMock, return_value=False):
+        with patch("src.routers.analytics.is_user_backoffice_staff", new_callable=AsyncMock, return_value=False):
             await _verify_org_admin(1, 10, db)
 
         db.execute.side_effect = [
             _make_execute_result(first_result=membership),
             _make_execute_result(first_result=SimpleNamespace(rights={"organizations": {"action_update": False}})),
         ]
-        with patch("src.routers.analytics.is_user_superadmin", new_callable=AsyncMock, return_value=False):
+        with patch("src.routers.analytics.is_user_backoffice_staff", new_callable=AsyncMock, return_value=False):
             with pytest.raises(HTTPException, match="Admin access required"):
                 await _verify_org_admin(1, 10, db)
 
         db.execute.side_effect = [_make_execute_result(first_result=None)]
-        with patch("src.routers.analytics.is_user_superadmin", new_callable=AsyncMock, return_value=False):
+        with patch("src.routers.analytics.is_user_backoffice_staff", new_callable=AsyncMock, return_value=False):
             with pytest.raises(HTTPException, match="Admin access required"):
                 await _verify_org_admin(1, 10, db)
 
@@ -206,7 +206,7 @@ class TestAnalyticsHelpers:
             _make_execute_result(first_result=membership),
             _make_execute_result(first_result=None),
         ]
-        with patch("src.routers.analytics.is_user_superadmin", new_callable=AsyncMock, return_value=False):
+        with patch("src.routers.analytics.is_user_backoffice_staff", new_callable=AsyncMock, return_value=False):
             with pytest.raises(HTTPException, match="Admin access required"):
                 await _verify_org_admin(1, 10, db)
 

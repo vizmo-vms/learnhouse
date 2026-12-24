@@ -6,9 +6,9 @@ from fastapi import HTTPException
 
 from src.db.roles import Role, RoleTypeEnum
 from src.db.user_organizations import UserOrganization
-from src.db.users import AnonymousUser, APITokenUser, PublicUser, SuperadminAPITokenUser
+from src.db.users import AnonymousUser, APITokenUser, PublicUser, BackofficeAPITokenUser
 from src.security.rbac.constants import ADMIN_OR_MAINTAINER_ROLE_IDS
-from src.security.superadmin import is_user_superadmin
+from src.security.backoffice import is_user_backoffice_staff
 
 
 async def can_manage_org_courses(user_id: int, org_id: int, db_session: AsyncSession) -> bool:
@@ -19,7 +19,7 @@ async def can_manage_org_courses(user_id: int, org_id: int, db_session: AsyncSes
     """
     if not user_id:
         return False
-    if await is_user_superadmin(user_id, db_session):
+    if await is_user_backoffice_staff(user_id, db_session):
         return True
     roles = (await db_session.execute(
         select(Role)
@@ -41,7 +41,7 @@ async def can_manage_org_courses(user_id: int, org_id: int, db_session: AsyncSes
 
 async def has_org_course_permission(current_user, org_id: int, action: str, db_session: AsyncSession) -> bool:
     """Check a general course permission against the actual target organization."""
-    if isinstance(current_user, SuperadminAPITokenUser):
+    if isinstance(current_user, BackofficeAPITokenUser):
         return True
     if isinstance(current_user, AnonymousUser):
         return False
@@ -51,7 +51,7 @@ async def has_org_course_permission(current_user, org_id: int, action: str, db_s
         rights = current_user.rights
         rights = rights.model_dump() if hasattr(rights, "model_dump") else rights
         return bool(rights and (rights.get("courses") or {}).get(f"action_{action}") is True)
-    if await is_user_superadmin(current_user.id, db_session):
+    if await is_user_backoffice_staff(current_user.id, db_session):
         return True
     from src.security.rbac.rbac import _load_applicable_roles
     for role in await _load_applicable_roles(db_session, current_user.id, org_id):
@@ -63,7 +63,7 @@ async def has_org_course_permission(current_user, org_id: int, action: str, db_s
 
 async def can_manage_courses(current_user, org_id: int, db_session: AsyncSession) -> bool:
     """Tokens use their own grants, never their creator's management role."""
-    if isinstance(current_user, SuperadminAPITokenUser):
+    if isinstance(current_user, BackofficeAPITokenUser):
         return True
     if isinstance(current_user, APITokenUser):
         return (
@@ -77,14 +77,14 @@ async def can_manage_courses(current_user, org_id: int, db_session: AsyncSession
 
 async def check_course_collection_access(current_user, org_id: int, db_session: AsyncSession) -> bool:
     """Return management visibility after enforcing token or session restrictions."""
-    if isinstance(current_user, SuperadminAPITokenUser):
+    if isinstance(current_user, BackofficeAPITokenUser):
         return True
     if isinstance(current_user, APITokenUser):
         if not await has_org_course_permission(current_user, org_id, "read", db_session):
             raise HTTPException(403, "API token does not have course read access in this organization")
         return await can_manage_courses(current_user, org_id, db_session)
     managed = await can_manage_courses(current_user, org_id, db_session)
-    if managed and not await is_user_superadmin(current_user.id, db_session):
+    if managed and not await is_user_backoffice_staff(current_user.id, db_session):
         from src.security.org_auth import enforce_org_mfa
         await enforce_org_mfa(current_user.id, org_id, db_session)
     return managed

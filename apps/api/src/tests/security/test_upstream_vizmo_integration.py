@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from src.db.users import APITokenUser, SuperadminAPITokenUser
+from src.db.users import APITokenUser, BackofficeAPITokenUser
 from src.routers import analytics, audit
 from src.security.org_auth import require_org_create_permission
 from src.security.rbac.course_permissions import (
@@ -51,8 +51,8 @@ async def test_superadmin_token_never_uses_token_id_as_a_human(
 ):
     # Token id deliberately collides with a non-admin user id; creator id 0 is
     # not an anonymous principal and must not send this through human RBAC.
-    token = SuperadminAPITokenUser(id=regular_user.id)
-    with patch("src.security.rbac.course_permissions.is_user_superadmin", side_effect=AssertionError("human lookup")):
+    token = BackofficeAPITokenUser(id=regular_user.id)
+    with patch("src.security.rbac.course_permissions.is_user_backoffice_staff", side_effect=AssertionError("human lookup")):
         assert await has_org_course_permission(token, org.id, "create", db)
         assert await can_manage_courses(token, org.id, db)
         assert await check_course_collection_access(token, org.id, db)

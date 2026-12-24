@@ -28,7 +28,8 @@ export async function generateMetadata(): Promise<Metadata> {
   }
 }
 
-const Login = async () => {
+const Login = async ({ searchParams }: { searchParams: Promise<{ inviteCode?: string }> }) => {
+  const { inviteCode } = await searchParams
   const orgslug = await getAuthOrgSlug()
 
   // No org slug → bare apex (learn.io) → generic, org-less login.
@@ -50,7 +51,7 @@ const Login = async () => {
 
   return (
     <div>
-      <LoginClient org={org}></LoginClient>
+      <LoginClient org={org} inviteCode={typeof inviteCode === 'string' ? inviteCode : undefined}></LoginClient>
     </div>
   )
 }

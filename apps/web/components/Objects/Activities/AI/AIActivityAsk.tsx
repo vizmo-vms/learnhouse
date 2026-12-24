@@ -4,15 +4,16 @@ import {
   startActivityAIChatSessionStream,
   StreamCallbacks,
 } from '@services/ai/ai'
-import { AlertTriangle, BadgeInfo, NotebookTabs, Maximize2, Minimize2, PanelRightOpen, PanelRightClose, PanelTop } from 'lucide-react'
+import { AlertTriangle, BadgeInfo, NotebookTabs, Maximize2, Minimize2, PanelRightOpen, PanelRightClose, PanelTop, RotateCcw, Square } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import { FlaskConical, MessageCircle, X } from 'lucide-react'
 import Image from 'next/image'
-import learnhouseAI_icon from 'public/learnhouse_ai_simple_colored.png'
+import learnhouseAI_logo_black from 'public/learnhouse_ai_black_logo.png'
 import React, { useEffect, useRef } from 'react'
 import {
   AIChatBotStateTypes,
   useAIChatBot,
+  useAIChatBotAbort,
   useAIChatBotDispatch,
 } from '@components/Contexts/AI/AIChatBotContext'
 import useGetAIFeatures from '../../../Hooks/useGetAIFeatures'
@@ -21,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 import AIMarkdownRenderer from './AIMarkdownRenderer'
 import AIFollowUpSuggestions from './AIFollowUpSuggestions'
 import { useLHAnalytics, AnalyticsEvent } from '@services/analytics'
+import { AIButton, AIMark } from '@components/Objects/AI/AIBrand'
 
 // Phones (<768px, the shell's breakpoint) can't spare a 380px column for the
 // side panel, so it floats above the bottom bar instead.
@@ -38,19 +40,17 @@ function useIsPhone() {
   )
 }
 
-function AIActivityAsk() {
+type AIActivityAskProps = {
+  activity: any
+}
+
+function AIActivityAsk(props: AIActivityAskProps) {
   const { t } = useTranslation()
-  const is_ai_feature_enabled = useGetAIFeatures({ feature: 'activity_ask' })
-  const [isButtonAvailable, setIsButtonAvailable] = React.useState(false)
+  // Settings > AI (Ask AI, possibly limited to course staff); follows the switch both ways.
+  const isButtonAvailable = useGetAIFeatures({ feature: 'activity_ask' })
   const dispatchAIChatBot = useAIChatBotDispatch() as any
   const { mode } = useAIPanelMode()
   const { track } = useLHAnalytics('learner')
-
-  useEffect(() => {
-    if (is_ai_feature_enabled) {
-      setIsButtonAvailable(true)
-    }
-  }, [is_ai_feature_enabled])
 
   const handleOpenAI = () => {
     track(AnalyticsEvent.AiAssistantOpened, { surface: 'activity' })
@@ -65,33 +65,14 @@ function AIActivityAsk() {
     <>
       {isButtonAvailable && (
         <div>
-          <button
-            type="button"
-            onClick={handleOpenAI}
-            className="rounded-full px-5 border border-gray-200 bg-white shadow-sm flex items-center space-x-1.5 p-2.5 text-sm text-gray-800 hover:bg-gray-50 hover:border-gray-300 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-teal-600"
-          >
-            {' '}
-            <i>
-              <Image
-                className="outline outline-1 outline-gray-200 rounded-md"
-                width={20}
-                src={learnhouseAI_icon}
-                alt=""
-              />
-            </i>{' '}
-            <i className="not-italic text-xs font-bold">{t('ai.ask_ai')}</i>
-          </button>
+          <ActivityChatMessageBox activity={props.activity} />
+          {/* The Ask AI pill from the shared AI kit: one soft violet ramp,
+              the bare AI mark, a 1px inner ring and a soft shadow. */}
+          <AIButton data-testid="ask-ai-button" onClick={handleOpenAI}>{t('ai.ask_ai')}</AIButton>
         </div>
       )}
     </>
   )
-}
-
-// Keep the conversation mounted while the page switches between regular and
-// focus layouts. The trigger can appear in either toolbar.
-export function AIActivityChat({ activity }: { activity: any }) {
-  const enabled = useGetAIFeatures({ feature: 'activity_ask' })
-  return enabled ? <ActivityChatMessageBox activity={activity} /> : null
 }
 
 export type AIMessage = {
@@ -100,32 +81,163 @@ export type AIMessage = {
   type: 'ai' | 'user'
 }
 
+/**
+ * Sends a question about the lesson and streams the answer into the shared
+ * chat state. Used by both the hover and the side panel. A new question, Stop,
+ * or leaving the lesson aborts the answer in flight, so the server stops
+ * generating it too.
+ */
+function useActivityChat(activity: any) {
+  const session = useLHSession() as any
+  const access_token = session?.data?.tokens?.access_token
+  const aiChatBotState = useAIChatBot() as AIChatBotStateTypes
+  const dispatchAIChatBot = useAIChatBotDispatch() as any
+  const abortRef = useAIChatBotAbort()
+  // Accumulated answer text (avoids stale closures in the stream callbacks).
+  const accumulatedContentRef = useRef('')
+
+  const sendMessage = async (message: string, { retry = false }: { retry?: boolean } = {}) => {
+    if (!message.trim()) return
+
+    abortRef?.current?.abort()
+    const controller = new AbortController()
+    if (abortRef) abortRef.current = controller
+    let completed = false
+
+    dispatchAIChatBot({ type: 'clearError' })
+    dispatchAIChatBot({ type: 'clearFollowUpSuggestions' })
+    accumulatedContentRef.current = ''
+    // A retry asks the last question again; it is already in the thread.
+    if (!retry) {
+      dispatchAIChatBot({
+        type: 'addMessage',
+        payload: { sender: 'user', message: message, type: 'user' },
+      })
+    }
+    dispatchAIChatBot({ type: 'setIsWaitingForResponse' })
+    dispatchAIChatBot({ type: 'setIsStreaming' })
+    dispatchAIChatBot({ type: 'setChatInputValue', payload: '' })
+
+    const callbacks: StreamCallbacks = {
+      onStart: (data) => {
+        // Set the chat UUID immediately when we get the start event
+        if (data.aichat_uuid) {
+          dispatchAIChatBot({ type: 'setAichat_uuid', payload: data.aichat_uuid })
+        }
+      },
+      onChunk: (chunk) => {
+        accumulatedContentRef.current += chunk
+        dispatchAIChatBot({ type: 'appendStreamingContent', payload: chunk })
+      },
+      onComplete: (data) => {
+        completed = true
+        dispatchAIChatBot({
+          type: 'addMessage',
+          payload: { sender: 'ai', message: accumulatedContentRef.current, type: 'ai' },
+        })
+        dispatchAIChatBot({ type: 'setStreamingComplete' })
+        dispatchAIChatBot({ type: 'clearStreamingContent' })
+        dispatchAIChatBot({ type: 'setIsNoLongerWaitingForResponse' })
+        if (data.aichat_uuid) {
+          dispatchAIChatBot({ type: 'setAichat_uuid', payload: data.aichat_uuid })
+        }
+        // Follow-up suggestions arrive next, on the same stream.
+        dispatchAIChatBot({ type: 'setIsLoadingFollowUps' })
+        accumulatedContentRef.current = ''
+      },
+      onFollowUps: (data) => {
+        if (data.follow_up_suggestions && data.follow_up_suggestions.length > 0) {
+          dispatchAIChatBot({
+            type: 'setFollowUpSuggestions',
+            payload: data.follow_up_suggestions,
+          })
+        } else {
+          dispatchAIChatBot({ type: 'setIsNotLoadingFollowUps' })
+        }
+      },
+      onAbort: () => {
+        // Superseded by a newer question, or the answer had already finished
+        // (only its follow-ups were cut): nothing to tidy up here.
+        if (completed || (abortRef?.current && abortRef.current !== controller)) return
+        // Stopped by the learner: keep what was written so far.
+        const partial = accumulatedContentRef.current
+        if (partial.trim()) {
+          dispatchAIChatBot({
+            type: 'addMessage',
+            payload: { sender: 'ai', message: partial, type: 'ai' },
+          })
+        }
+        dispatchAIChatBot({ type: 'setStreamingComplete' })
+        dispatchAIChatBot({ type: 'clearStreamingContent' })
+        dispatchAIChatBot({ type: 'setIsNoLongerWaitingForResponse' })
+        dispatchAIChatBot({ type: 'setIsNotLoadingFollowUps' })
+        accumulatedContentRef.current = ''
+      },
+      onError: (error) => {
+        dispatchAIChatBot({ type: 'setStreamingComplete' })
+        dispatchAIChatBot({ type: 'setIsNoLongerWaitingForResponse' })
+        dispatchAIChatBot({ type: 'clearStreamingContent' })
+        dispatchAIChatBot({ type: 'setIsNotLoadingFollowUps' })
+        accumulatedContentRef.current = ''
+        dispatchAIChatBot({
+          type: 'setError',
+          payload: {
+            isError: true,
+            status: 500,
+            error_message: error,
+          },
+        })
+      },
+    }
+
+    try {
+      if (aiChatBotState.aichat_uuid) {
+        await sendActivityAIChatMessageStream(
+          message,
+          aiChatBotState.aichat_uuid,
+          activity.activity_uuid,
+          access_token,
+          callbacks,
+          controller.signal
+        )
+      } else {
+        await startActivityAIChatSessionStream(
+          message,
+          activity.activity_uuid,
+          access_token,
+          callbacks,
+          controller.signal
+        )
+      }
+    } finally {
+      if (abortRef?.current === controller) abortRef.current = null
+    }
+  }
+
+  const stop = () => abortRef?.current?.abort()
+
+  const retry = () => {
+    const lastQuestion = [...aiChatBotState.messages].reverse().find((m) => m.type === 'user')
+    if (lastQuestion) sendMessage(lastQuestion.message, { retry: true })
+  }
+
+  return { sendMessage, stop, retry }
+}
+
 type ActivityChatMessageBoxProps = {
   activity: any
 }
 
-const AI_INPUT_CLASS = 'ring-1 ring-inset ring-gray-200 bg-white w-full rounded-lg outline-hidden px-4 py-2 text-gray-900 text-sm placeholder:text-gray-500 focus:ring-2 focus:ring-teal-600 disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed'
-const AI_ICON_BUTTON_CLASS = 'text-gray-600 hover:text-gray-900 bg-gray-100 hover:bg-gray-200 p-1 rounded-full inline-flex items-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-teal-600'
-const AI_SEND_BUTTON_CLASS = 'rounded-lg bg-teal-700 text-white p-2 hover:bg-teal-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-teal-600 focus-visible:outline-offset-2'
-
-function AIWelcomeLogo() {
-  return (
-    <div className="flex items-center justify-center gap-2">
-      <Image width={48} src={learnhouseAI_icon} alt="" />
-      <span className="text-4xl font-semibold tracking-tight text-gray-900">AI</span>
-    </div>
-  )
-}
-
 function ActivityChatMessageBox(props: ActivityChatMessageBoxProps) {
   const { t } = useTranslation()
-  const session = useLHSession() as any
-  const access_token = session?.data?.tokens?.access_token;
   const aiChatBotState = useAIChatBot() as AIChatBotStateTypes
   const dispatchAIChatBot = useAIChatBotDispatch() as any
   const { mode, setMode } = useAIPanelMode()
+  const { sendMessage, stop, retry } = useActivityChat(props.activity)
 
   const isInputDisabled = aiChatBotState.isWaitingForResponse || aiChatBotState.isStreaming
+  // Composer field: a soft pill on the light panel, violet focus ring.
+  const inputClass = `w-full h-10 rounded-full bg-gray-50 ring-1 ring-inset ring-gray-200 ps-4 pe-12 text-sm text-gray-900 placeholder:text-gray-500 outline-hidden transition-shadow focus:ring-violet-400/50 focus:bg-white ${isInputDisabled ? 'opacity-40' : ''}`
 
   useEffect(() => {
     if (aiChatBotState.isModalOpen) {
@@ -147,109 +259,6 @@ function ActivityChatMessageBox(props: ActivityChatMessageBoxProps) {
       type: 'setChatInputValue',
       payload: event.currentTarget.value,
     })
-  }
-
-  // Ref to track accumulated content during streaming (avoids closure issues)
-  const accumulatedContentRef = useRef('')
-
-  const sendMessage = async (message: string) => {
-    if (!message.trim()) return
-
-    // Clear previous follow-up suggestions and reset accumulated content
-    await dispatchAIChatBot({ type: 'clearFollowUpSuggestions' })
-    accumulatedContentRef.current = ''
-
-    // Add user message
-    await dispatchAIChatBot({
-      type: 'addMessage',
-      payload: { sender: 'user', message: message, type: 'user' },
-    })
-
-    // Set loading states
-    await dispatchAIChatBot({ type: 'setIsWaitingForResponse' })
-    await dispatchAIChatBot({ type: 'setIsStreaming' })
-    await dispatchAIChatBot({ type: 'setChatInputValue', payload: '' })
-
-    // Streaming callbacks
-    const callbacks: StreamCallbacks = {
-      onStart: (data) => {
-        // Set the chat UUID immediately when we get the start event
-        if (data.aichat_uuid) {
-          dispatchAIChatBot({ type: 'setAichat_uuid', payload: data.aichat_uuid })
-        }
-      },
-      onChunk: (chunk) => {
-        accumulatedContentRef.current += chunk
-        dispatchAIChatBot({ type: 'appendStreamingContent', payload: chunk })
-      },
-      onComplete: (data) => {
-        // Add the complete AI message to the messages array
-        const finalContent = accumulatedContentRef.current
-        dispatchAIChatBot({
-          type: 'addMessage',
-          payload: { sender: 'ai', message: finalContent, type: 'ai' },
-        })
-
-        dispatchAIChatBot({ type: 'setStreamingComplete' })
-        dispatchAIChatBot({ type: 'clearStreamingContent' })
-        dispatchAIChatBot({ type: 'setIsNoLongerWaitingForResponse' })
-
-        // Set the chat UUID if not already set
-        if (data.aichat_uuid) {
-          dispatchAIChatBot({ type: 'setAichat_uuid', payload: data.aichat_uuid })
-        }
-
-        // Start loading follow-ups indicator
-        dispatchAIChatBot({ type: 'setIsLoadingFollowUps' })
-
-        // Reset accumulated content
-        accumulatedContentRef.current = ''
-      },
-      onFollowUps: (data) => {
-        // Set follow-up suggestions when they arrive
-        if (data.follow_up_suggestions && data.follow_up_suggestions.length > 0) {
-          dispatchAIChatBot({
-            type: 'setFollowUpSuggestions',
-            payload: data.follow_up_suggestions,
-          })
-        } else {
-          dispatchAIChatBot({ type: 'setIsNotLoadingFollowUps' })
-        }
-      },
-      onError: (error) => {
-        dispatchAIChatBot({ type: 'setStreamingComplete' })
-        dispatchAIChatBot({ type: 'setIsNoLongerWaitingForResponse' })
-        dispatchAIChatBot({ type: 'clearStreamingContent' })
-        dispatchAIChatBot({ type: 'setIsNotLoadingFollowUps' })
-        accumulatedContentRef.current = ''
-        dispatchAIChatBot({
-          type: 'setError',
-          payload: {
-            isError: true,
-            status: 500,
-            error_message: error,
-          },
-        })
-      },
-    }
-
-    // Call appropriate streaming function
-    if (aiChatBotState.aichat_uuid) {
-      await sendActivityAIChatMessageStream(
-        message,
-        aiChatBotState.aichat_uuid,
-        props.activity.activity_uuid,
-        access_token,
-        callbacks
-      )
-    } else {
-      await startActivityAIChatSessionStream(
-        message,
-        props.activity.activity_uuid,
-        access_token,
-        callbacks
-      )
-    }
   }
 
   function closeModal() {
@@ -311,32 +320,34 @@ function ActivityChatMessageBox(props: ActivityChatMessageBoxProps) {
             style={{ pointerEvents: 'none' }}
           >
             <div
-              data-ai-panel="floating"
               style={{
                 pointerEvents: 'auto',
               }}
-              className={`bg-white z-[10000] shadow-xl ring-1 ring-inset ring-gray-200 text-gray-900 p-4 transition-all duration-300 flex flex-col rounded-2xl max-w-(--breakpoint-2xl) w-10/12 max-md:w-[calc(100%-16px)] mx-auto fixed bottom-4 max-md:bottom-[calc(var(--lh-mobile-nav-h)+8px)] left-1/2 transform -translate-x-1/2 ${
+              className={`bg-white z-[10000] shadow-lg ring-1 ring-inset ring-gray-200 text-gray-900 p-4 backdrop-blur-md transition-all duration-300 flex flex-col rounded-2xl max-w-(--breakpoint-2xl) w-10/12 max-md:w-[calc(100%-16px)] mx-auto fixed bottom-4 max-md:bottom-[calc(var(--lh-mobile-nav-h)+8px)] left-1/2 transform -translate-x-1/2 ${
                 aiChatBotState.isFullscreen
                   ? 'h-[80vh]'
                   : 'h-[350px]'
               }`}
             >
-              <div className="flex flex-row-reverse pb-3 justify-between items-center">
-                <div className="flex space-x-2 items-center">
+              <div className="flex flex-row-reverse pb-3 mb-3 border-b border-white/[0.06] justify-between items-center">
+                <div className="flex gap-1 items-center">
                   <button
+                    type="button"
                     onClick={() => {
                       setMode('side')
                       dispatchAIChatBot({ type: 'switchToSideMode' })
                     }}
-                    className={AI_ICON_BUTTON_CLASS}
+                    className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition-colors"
                     title={t('ai.switch_to_side_mode')}
+                    aria-label={t('ai.switch_to_side_mode')}
                   >
                     <PanelRightOpen size={18} />
                   </button>
                   <button
                     onClick={toggleFullscreen}
-                    className={AI_ICON_BUTTON_CLASS}
+                    className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition-colors"
                     title={aiChatBotState.isFullscreen ? t('ai.exit_fullscreen') : t('ai.fullscreen')}
+                    aria-label={aiChatBotState.isFullscreen ? t('ai.exit_fullscreen') : t('ai.fullscreen')}
                   >
                     {aiChatBotState.isFullscreen ? (
                       <Minimize2 size={18} />
@@ -346,48 +357,35 @@ function ActivityChatMessageBox(props: ActivityChatMessageBoxProps) {
                   </button>
                   <button
                     type="button"
-                    aria-label={t('common.close')}
-                    className={AI_ICON_BUTTON_CLASS}
                     onClick={closeModal}
+                    className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition-colors"
+                    aria-label={t('common.close')}
                   >
-                    <X size={18} />
+                    <X size={16} />
                   </button>
                 </div>
                 <div
-                  className={`flex space-x-2 items-center ${isInputDisabled ? 'animate-pulse' : ''
+                  className={`flex space-x-2 items-center -ms-[100px] ${isInputDisabled ? 'animate-pulse' : ''
                     }`}
                 >
-                  <Image
-                    className={`outline outline-1 outline-gray-200 rounded-lg ${isInputDisabled ? 'animate-pulse' : ''
-                      }`}
-                    width={24}
-                    src={learnhouseAI_icon}
-                    alt=""
-                  />
-                  <span className="text-sm font-semibold text-gray-800">
-                    {' '}
-                    AI
-                  </span>
+                  <AIMark size={24} alt="" pulse={isInputDisabled} />
+                  <span className="text-sm font-semibold text-gray-800">{t('ai.ask_ai')}</span>
                 </div>
-                <div className="bg-gray-100 text-gray-600 py-0.5 px-3 flex space-x-1 rounded-full items-center">
-                  <FlaskConical size={14} />
-                  <span className="text-xs font-semibold antialiased ">
-                    {t('ai.experimental')}
-                  </span>
-                </div>
+                <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-violet-400/10 text-violet-700/70 text-[10px] font-semibold uppercase tracking-wide">
+                  <FlaskConical size={11} />
+                  {t('ai.experimental')}
+                </span>
               </div>
-              <div
-                className={`w-100 h-0.5 bg-gray-100 rounded-full mx-auto mb-3 ${isInputDisabled ? 'animate-pulse' : ''
-                  }`}
-              ></div>
               {aiChatBotState.messages.length > 0 &&
                 !aiChatBotState.error.isError ? (
                 <div
                   ref={messagesContainerRef}
-                  className="flex flex-col flex-1 min-h-0 w-full space-y-3 overflow-y-auto scroll-smooth pe-2"
+                  className={`flex flex-col w-full space-y-3 overflow-y-auto scroll-smooth pe-2 ${
+                    aiChatBotState.isFullscreen ? 'flex-1' : 'h-[237px]'
+                  }`}
                   style={{
                     scrollbarWidth: 'thin',
-                    scrollbarColor: '#9ca3af transparent'
+                    scrollbarColor: 'rgba(255,255,255,0.1) transparent'
                   }}
                 >
                   <AnimatePresence mode="popLayout">
@@ -434,17 +432,17 @@ function ActivityChatMessageBox(props: ActivityChatMessageBoxProps) {
                         </div>
                         <div className="flex items-center space-x-1.5 px-2 py-2">
                           <motion.span
-                            className="w-2 h-2 bg-teal-600 rounded-full"
+                            className="w-2 h-2 bg-purple-400/80 rounded-full"
                             animate={{ opacity: [0.4, 1, 0.4], scale: [0.85, 1, 0.85] }}
                             transition={{ duration: 1.2, repeat: Infinity, ease: "easeInOut" }}
                           />
                           <motion.span
-                            className="w-2 h-2 bg-teal-600 rounded-full"
+                            className="w-2 h-2 bg-purple-400/80 rounded-full"
                             animate={{ opacity: [0.4, 1, 0.4], scale: [0.85, 1, 0.85] }}
                             transition={{ duration: 1.2, repeat: Infinity, ease: "easeInOut", delay: 0.2 }}
                           />
                           <motion.span
-                            className="w-2 h-2 bg-teal-600 rounded-full"
+                            className="w-2 h-2 bg-purple-400/80 rounded-full"
                             animate={{ opacity: [0.4, 1, 0.4], scale: [0.85, 1, 0.85] }}
                             transition={{ duration: 1.2, repeat: Infinity, ease: "easeInOut", delay: 0.4 }}
                           />
@@ -488,17 +486,17 @@ function ActivityChatMessageBox(props: ActivityChatMessageBoxProps) {
                             className="flex justify-center items-center gap-1.5 text-gray-500 text-xs py-2"
                           >
                             <motion.span
-                              className="w-1 h-1 bg-gray-500 rounded-full"
+                              className="w-1 h-1 bg-gray-400 rounded-full"
                               animate={{ opacity: [0.3, 0.8, 0.3] }}
                               transition={{ duration: 1, repeat: Infinity, ease: "easeInOut" }}
                             />
                             <motion.span
-                              className="w-1 h-1 bg-gray-500 rounded-full"
+                              className="w-1 h-1 bg-gray-400 rounded-full"
                               animate={{ opacity: [0.3, 0.8, 0.3] }}
                               transition={{ duration: 1, repeat: Infinity, ease: "easeInOut", delay: 0.15 }}
                             />
                             <motion.span
-                              className="w-1 h-1 bg-gray-500 rounded-full"
+                              className="w-1 h-1 bg-gray-400 rounded-full"
                               animate={{ opacity: [0.3, 0.8, 0.3] }}
                               transition={{ duration: 1, repeat: Infinity, ease: "easeInOut", delay: 0.3 }}
                             />
@@ -530,8 +528,8 @@ function ActivityChatMessageBox(props: ActivityChatMessageBoxProps) {
                 />
               )}
               {aiChatBotState.error.isError && (
-                <div className="flex items-center justify-center flex-1 min-h-0 overflow-y-auto">
-                  <div className="flex flex-col mx-auto w-full max-w-xl space-y-2 p-5 rounded-lg bg-red-50 outline outline-1 outline-red-200">
+                <div className={`flex items-center justify-center ${aiChatBotState.isFullscreen ? 'flex-1' : 'h-[237px]'}`}>
+                  <div className="flex flex-col mx-auto w-full max-w-[600px] space-y-2 p-5 rounded-lg bg-red-500/20 outline outline-1 outline-red-500">
                     <AlertTriangle size={20} className="text-red-500" />
                     <div className="flex flex-col">
                       <h3 className="font-semibold text-red-800">
@@ -540,44 +538,34 @@ function ActivityChatMessageBox(props: ActivityChatMessageBoxProps) {
                       <span className="text-red-700 text-sm ">
                         {aiChatBotState.error.error_message}
                       </span>
+                      {aiChatBotState.messages.length > 0 && (
+                        <RetryButton onClick={retry} label={t('common.retry')} />
+                      )}
                     </div>
                   </div>
                 </div>
               )}
-              <div className="flex space-x-2 items-center">
-                <div className="">
-                  <UserAvatar
-                    rounded="rounded-lg"
-                    border="border-2"
-                    width={35}
-                    shadow="shadow-none"
-                  />
-                </div>
-                <div className="w-full">
-                  <input
-                    onKeyDown={handleKeyDown}
-                    onChange={handleChange}
-                    disabled={isInputDisabled}
-                    value={aiChatBotState.chatInputValue}
-                    aria-label={t('ai.ask_ai_placeholder')}
-                    placeholder={t('ai.ask_ai_placeholder')}
-                    type="text"
-                    className={AI_INPUT_CLASS}
-                    name=""
-                    id=""
-                  />
-                </div>
-                <div className="">
-                  <button
-                    type="button"
-                    aria-label="Send message"
-                    disabled={isInputDisabled}
-                    className={AI_SEND_BUTTON_CLASS}
+              {/* Composer */}
+              <div className="relative">
+                <input
+                  onKeyDown={handleKeyDown}
+                  onChange={handleChange}
+                  disabled={isInputDisabled}
+                  value={aiChatBotState.chatInputValue}
+                  aria-label={t('ai.ask_ai_placeholder')}
+                  placeholder={t('ai.ask_ai_placeholder')}
+                  type="text"
+                  className={inputClass}
+                />
+                {aiChatBotState.isStreaming ? (
+                  <StopButton onClick={stop} label={t('ai.stop_generating')} />
+                ) : (
+                  <SendButton
+                    disabled={isInputDisabled || !aiChatBotState.chatInputValue?.trim()}
                     onClick={() => sendMessage(aiChatBotState.chatInputValue)}
-                  >
-                    <MessageCircle size={20} />
-                  </button>
-                </div>
+                    label={t('ai.ask_ai')}
+                  />
+                )}
               </div>
             </div>
           </motion.div>
@@ -593,42 +581,31 @@ type AIMessageComponentProps = {
   isStreaming?: boolean
 }
 
-function AIMessageComponent({ message, isAI, isStreaming = false }: AIMessageComponentProps) {
+// Memoized: while an answer streams, the messages above it keep their props
+// and are not re-rendered on every chunk.
+const AIMessageComponent = React.memo(function AIMessageComponent({ message, isAI, isStreaming = false }: AIMessageComponentProps) {
+  // The learner's messages sit on the end side in a violet bubble; the AI
+  // answers in the open, next to its mark.
+  if (!isAI) {
+    return (
+      <div className="flex justify-end w-full antialiased">
+        <div className="max-w-[85%] rounded-2xl rounded-se-md bg-gradient-to-b from-violet-500/25 to-violet-600/20 ring-1 ring-inset ring-violet-300/15 px-3.5 py-2">
+          <p className="text-gray-800 text-sm leading-relaxed whitespace-pre-wrap break-words">{message.message}</p>
+        </div>
+      </div>
+    )
+  }
   return (
-    <div className={`flex space-x-3 w-full antialiased ${isAI ? 'items-start' : 'items-start'}`}>
+    <div className="flex gap-2.5 w-full antialiased items-start">
       <div className="shrink-0 pt-0.5">
-        {isAI ? (
-          <UserAvatar
-            rounded="rounded-lg"
-            border="border-2"
-            predefined_avatar="ai"
-            width={32}
-            shadow="shadow-none"
-          />
-        ) : (
-          <UserAvatar rounded="rounded-lg" border="border-2" width={32} shadow="shadow-none" />
-        )}
+        <AIMark size={24} alt="" />
       </div>
       <div className="flex-1 min-w-0">
-        {isAI ? (
-          <div className="w-full">
-            <AIMarkdownRenderer
-              content={message.message}
-              isStreaming={isStreaming}
-              theme="light"
-            />
-          </div>
-        ) : (
-          <div className="inline-block bg-gray-100 rounded-xl rounded-ss-sm px-3 py-2 max-w-[85%]">
-            <p className="text-gray-900 text-sm leading-relaxed">
-              {message.message}
-            </p>
-          </div>
-        )}
+        <AIMarkdownRenderer content={message.message} isStreaming={isStreaming} theme="light" />
       </div>
     </div>
   )
-}
+})
 
 const AIMessagePlaceHolder = (props: {
   activity_uuid: string
@@ -641,7 +618,7 @@ const AIMessagePlaceHolder = (props: {
 
   if (!aiChatBotState.error.isError) {
     return (
-      <div className={`w-full flex-1 min-h-0 overflow-y-auto ${props.isFullscreen ? 'flex items-center justify-center' : ''}`}>
+      <div className={`w-full ${props.isFullscreen ? 'flex-1 flex items-center justify-center' : 'h-[237px]'}`}>
         <div className="flex flex-col text-center justify-center pt-6">
           <motion.div
             initial={{ y: 20, opacity: 0, filter: 'blur(5px)' }}
@@ -656,8 +633,13 @@ const AIMessagePlaceHolder = (props: {
               delay: 0.17,
             }}
           >
-            <AIWelcomeLogo />
-            <p className="pt-3 text-lg sm:text-2xl font-semibold text-gray-800 flex flex-wrap justify-center gap-x-2 items-center">
+            <Image
+              width={100}
+              className="mx-auto"
+              src={learnhouseAI_logo_black}
+              alt=""
+            />
+            <p className="pt-3 text-2xl font-semibold text-gray-800 flex justify-center space-x-2 items-center">
               <span className="items-center">{t('common.hello')}</span>
               <span className="capitalize flex space-x-2 items-center">
                 <UserAvatar rounded="rounded-lg" border="border-2" width={35} shadow="shadow-none" />
@@ -678,7 +660,7 @@ const AIMessagePlaceHolder = (props: {
               velocity: 2,
               delay: 0.27,
             }}
-            className="questions flex gap-2 mx-auto pt-4 flex-wrap justify-center"
+            className="questions flex space-x-3 mx-auto pt-6 flex-wrap justify-center"
           >
             <AIChatPredefinedQuestion
               sendMessage={props.sendMessage}
@@ -718,12 +700,56 @@ const AIChatPredefinedQuestion = (props: {
     <button
       type="button"
       onClick={() => props.sendMessage(getQuestion(props.label))}
-      className="flex space-x-1.5 items-center bg-teal-50 cursor-pointer px-4 py-1.5 rounded-xl border border-teal-200 text-xs font-medium text-teal-800 hover:bg-teal-100 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600"
+      className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-gray-50 ring-1 ring-inset ring-gray-200 text-xs font-semibold text-gray-800 hover:text-gray-900 hover:bg-violet-400/15 hover:ring-violet-300/30 transition-colors"
     >
-      {props.label === 'about' && <BadgeInfo size={15} />}
-      {props.label === 'flashcards' && <NotebookTabs size={15} />}
-      {props.label === 'examples' && <div>Ex</div>}
+      {props.label === 'about' && <BadgeInfo size={14} className="text-violet-300/80" />}
+      {props.label === 'flashcards' && <NotebookTabs size={14} className="text-violet-300/80" />}
+      {props.label === 'examples' && <span className="text-[11px] font-bold text-violet-300/80">Ex</span>}
       <span>{getQuestion(props.label)}</span>
+    </button>
+  )
+}
+
+// Round gradient send button inside the composer pill.
+function SendButton({ disabled, onClick, label }: { disabled: boolean; onClick: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      className="absolute end-1 bottom-1 h-8 w-8 inline-flex items-center justify-center rounded-full text-white bg-gradient-to-b from-violet-500 to-purple-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_2px_8px_-2px_rgba(139,92,246,0.6)] transition-[opacity,transform] hover:brightness-110 active:scale-95 disabled:opacity-30 disabled:shadow-none"
+    >
+      <MessageCircle size={15} />
+    </button>
+  )
+}
+
+// Shown in place of the send button while an answer streams.
+function StopButton({ onClick, label }: { onClick: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className="absolute end-1 bottom-1 h-8 w-8 inline-flex items-center justify-center rounded-full text-gray-800 bg-gray-100 ring-1 ring-inset ring-gray-300 transition-[background-color,transform] hover:bg-gray-200 active:scale-95"
+    >
+      <Square size={12} fill="currentColor" />
+    </button>
+  )
+}
+
+// Asks the last question again after an error.
+function RetryButton({ onClick, label }: { onClick: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="self-start mt-2 inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-gray-50 ring-1 ring-inset ring-gray-200 text-xs font-semibold text-gray-800 hover:text-gray-900 hover:bg-gray-100 transition-colors"
+    >
+      <RotateCcw size={13} />
+      <span>{label}</span>
     </button>
   )
 }
@@ -735,19 +761,20 @@ type AISidePanelProps = {
 // Inline sticky side panel that sits next to content
 function AISidePanelInline(props: AISidePanelProps) {
   const { t } = useTranslation()
-  const session = useLHSession() as any
-  const access_token = session?.data?.tokens?.access_token
   const aiChatBotState = useAIChatBot() as AIChatBotStateTypes
   const dispatchAIChatBot = useAIChatBotDispatch() as any
   const { mode, setMode } = useAIPanelMode()
+  const { sendMessage, stop, retry } = useActivityChat(props.activity)
   const isInitialRender = useRef(true)
-  const accumulatedContentRef = useRef('')
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const [isSecondaryBarVisible, setIsSecondaryBarVisible] = React.useState(false)
   const isPhone = useIsPhone()
 
   const isInputDisabled = aiChatBotState?.isWaitingForResponse || aiChatBotState?.isStreaming
+  const inputClass = isInputDisabled
+    ? 'ring-1 ring-inset ring-gray-200 bg-gray-50 w-full rounded-lg outline-hidden px-4 py-2 text-gray-900 text-sm placeholder:text-gray-500 opacity-30'
+    : 'ring-1 ring-inset ring-gray-200 bg-gray-50 w-full rounded-lg outline-hidden px-4 py-2 text-gray-900 text-sm placeholder:text-gray-500'
 
   // Mark initial render complete after mount
   useEffect(() => {
@@ -815,94 +842,6 @@ function AISidePanelInline(props: AISidePanelProps) {
     })
   }
 
-  const sendMessage = async (message: string) => {
-    if (!message.trim()) return
-
-    await dispatchAIChatBot({ type: 'clearFollowUpSuggestions' })
-    accumulatedContentRef.current = ''
-
-    await dispatchAIChatBot({
-      type: 'addMessage',
-      payload: { sender: 'user', message: message, type: 'user' },
-    })
-
-    await dispatchAIChatBot({ type: 'setIsWaitingForResponse' })
-    await dispatchAIChatBot({ type: 'setIsStreaming' })
-    await dispatchAIChatBot({ type: 'setChatInputValue', payload: '' })
-
-    const callbacks: StreamCallbacks = {
-      onStart: (data) => {
-        if (data.aichat_uuid) {
-          dispatchAIChatBot({ type: 'setAichat_uuid', payload: data.aichat_uuid })
-        }
-      },
-      onChunk: (chunk) => {
-        accumulatedContentRef.current += chunk
-        dispatchAIChatBot({ type: 'appendStreamingContent', payload: chunk })
-      },
-      onComplete: (data) => {
-        const finalContent = accumulatedContentRef.current
-        dispatchAIChatBot({
-          type: 'addMessage',
-          payload: { sender: 'ai', message: finalContent, type: 'ai' },
-        })
-
-        dispatchAIChatBot({ type: 'setStreamingComplete' })
-        dispatchAIChatBot({ type: 'clearStreamingContent' })
-        dispatchAIChatBot({ type: 'setIsNoLongerWaitingForResponse' })
-
-        if (data.aichat_uuid) {
-          dispatchAIChatBot({ type: 'setAichat_uuid', payload: data.aichat_uuid })
-        }
-
-        dispatchAIChatBot({ type: 'setIsLoadingFollowUps' })
-        accumulatedContentRef.current = ''
-      },
-      onFollowUps: (data) => {
-        if (data.follow_up_suggestions && data.follow_up_suggestions.length > 0) {
-          dispatchAIChatBot({
-            type: 'setFollowUpSuggestions',
-            payload: data.follow_up_suggestions,
-          })
-        } else {
-          dispatchAIChatBot({ type: 'setIsNotLoadingFollowUps' })
-        }
-      },
-      onError: (error) => {
-        dispatchAIChatBot({ type: 'setStreamingComplete' })
-        dispatchAIChatBot({ type: 'setIsNoLongerWaitingForResponse' })
-        dispatchAIChatBot({ type: 'clearStreamingContent' })
-        dispatchAIChatBot({ type: 'setIsNotLoadingFollowUps' })
-        accumulatedContentRef.current = ''
-        dispatchAIChatBot({
-          type: 'setError',
-          payload: {
-            isError: true,
-            status: 500,
-            error_message: error,
-          },
-        })
-      },
-    }
-
-    if (aiChatBotState.aichat_uuid) {
-      await sendActivityAIChatMessageStream(
-        message,
-        aiChatBotState.aichat_uuid,
-        props.activity.activity_uuid,
-        access_token,
-        callbacks
-      )
-    } else {
-      await startActivityAIChatSessionStream(
-        message,
-        props.activity.activity_uuid,
-        access_token,
-        callbacks
-      )
-    }
-  }
-
   function closeSidePanel() {
     dispatchAIChatBot({ type: 'setSidePanelClose' })
   }
@@ -918,7 +857,6 @@ function AISidePanelInline(props: AISidePanelProps) {
 
   return (
     <motion.div
-      data-ai-panel="side"
       initial={isInitialRender.current ? false : { opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={isInitialRender.current ? { duration: 0 } : {
@@ -934,53 +872,42 @@ function AISidePanelInline(props: AISidePanelProps) {
       className={`${
         isPhone
           ? 'fixed inset-x-2 bottom-[calc(var(--lh-mobile-nav-h)+8px)] z-[9998] rounded-2xl'
-          : 'sticky w-[380px] shrink-0 rounded-xl'
-      } nice-shadow bg-white ring-1 ring-inset ring-gray-200 text-gray-900 p-4 flex flex-col transition-all duration-300`}
+          : 'sticky w-[380px] shrink-0 rounded-2xl'
+      } bg-white nice-shadow ring-1 ring-inset ring-gray-200 text-gray-900 p-4 backdrop-blur-md flex flex-col transition-all duration-300`}
     >
-          {/* Header */}
-          <div className="flex flex-row-reverse pb-3 justify-between items-center">
-            <div className="flex space-x-2 items-center">
+          {/* Header: the AI mark, an experimental chip, mode + close. */}
+          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-white/[0.06]">
+            <div className={`flex items-center gap-2 ${isInputDisabled ? 'animate-pulse' : ''}`}>
+              <AIMark size={24} alt="" />
+              <span className="text-sm font-semibold text-gray-800">{t('ai.ask_ai')}</span>
+              <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-violet-400/10 text-violet-700/70 text-[10px] font-semibold uppercase tracking-wide">
+                <FlaskConical size={11} />
+                {t('ai.experimental')}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
               <button
+                type="button"
                 onClick={() => {
                   setMode('hover')
                   dispatchAIChatBot({ type: 'switchToHoverMode' })
                 }}
-                    className={AI_ICON_BUTTON_CLASS}
+                className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition-colors"
                 title={t('ai.switch_to_hover_mode')}
+                aria-label={t('ai.switch_to_hover_mode')}
               >
-                <PanelTop size={18} />
+                <PanelTop size={15} />
               </button>
               <button
                 type="button"
-                aria-label={t('common.close')}
-                className={AI_ICON_BUTTON_CLASS}
                 onClick={closeSidePanel}
+                className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition-colors"
+                aria-label={t('common.close')}
               >
-                <X size={18} />
+                <X size={16} />
               </button>
             </div>
-            <div
-              className={`flex space-x-2 items-center ${isInputDisabled ? 'animate-pulse' : ''}`}
-            >
-              <Image
-                className={`outline outline-1 outline-gray-200 rounded-lg ${isInputDisabled ? 'animate-pulse' : ''}`}
-                width={24}
-                src={learnhouseAI_icon}
-                alt=""
-              />
-              <span className="text-sm font-semibold text-gray-800">AI</span>
-            </div>
-            <div className="bg-gray-100 text-gray-600 py-0.5 px-3 flex space-x-1 rounded-full items-center">
-              <FlaskConical size={14} />
-              <span className="text-xs font-semibold antialiased">
-                {t('ai.experimental')}
-              </span>
-            </div>
           </div>
-
-          <div
-            className={`w-full h-0.5 bg-gray-100 rounded-full mx-auto mb-3 ${isInputDisabled ? 'animate-pulse' : ''}`}
-          ></div>
 
           {/* Messages Area */}
           {aiChatBotState.messages.length > 0 && !aiChatBotState.error.isError ? (
@@ -989,7 +916,7 @@ function AISidePanelInline(props: AISidePanelProps) {
               className="flex flex-col flex-1 w-full space-y-3 overflow-y-auto scroll-smooth pe-2"
               style={{
                 scrollbarWidth: 'thin',
-                scrollbarColor: '#9ca3af transparent'
+                scrollbarColor: 'rgba(255,255,255,0.1) transparent'
               }}
             >
               <AnimatePresence mode="popLayout">
@@ -1032,17 +959,17 @@ function AISidePanelInline(props: AISidePanelProps) {
                     </div>
                     <div className="flex items-center space-x-1.5 px-2 py-2">
                       <motion.span
-                        className="w-2 h-2 bg-teal-600 rounded-full"
+                        className="w-2 h-2 bg-purple-400/80 rounded-full"
                         animate={{ opacity: [0.4, 1, 0.4], scale: [0.85, 1, 0.85] }}
                         transition={{ duration: 1.2, repeat: Infinity, ease: "easeInOut" }}
                       />
                       <motion.span
-                        className="w-2 h-2 bg-teal-600 rounded-full"
+                        className="w-2 h-2 bg-purple-400/80 rounded-full"
                         animate={{ opacity: [0.4, 1, 0.4], scale: [0.85, 1, 0.85] }}
                         transition={{ duration: 1.2, repeat: Infinity, ease: "easeInOut", delay: 0.2 }}
                       />
                       <motion.span
-                        className="w-2 h-2 bg-teal-600 rounded-full"
+                        className="w-2 h-2 bg-purple-400/80 rounded-full"
                         animate={{ opacity: [0.4, 1, 0.4], scale: [0.85, 1, 0.85] }}
                         transition={{ duration: 1.2, repeat: Infinity, ease: "easeInOut", delay: 0.4 }}
                       />
@@ -1086,17 +1013,17 @@ function AISidePanelInline(props: AISidePanelProps) {
                         className="flex justify-center items-center gap-1.5 text-gray-500 text-xs py-2"
                       >
                         <motion.span
-                          className="w-1 h-1 bg-gray-500 rounded-full"
+                          className="w-1 h-1 bg-gray-400 rounded-full"
                           animate={{ opacity: [0.3, 0.8, 0.3] }}
                           transition={{ duration: 1, repeat: Infinity, ease: "easeInOut" }}
                         />
                         <motion.span
-                          className="w-1 h-1 bg-gray-500 rounded-full"
+                          className="w-1 h-1 bg-gray-400 rounded-full"
                           animate={{ opacity: [0.3, 0.8, 0.3] }}
                           transition={{ duration: 1, repeat: Infinity, ease: "easeInOut", delay: 0.15 }}
                         />
                         <motion.span
-                          className="w-1 h-1 bg-gray-500 rounded-full"
+                          className="w-1 h-1 bg-gray-400 rounded-full"
                           animate={{ opacity: [0.3, 0.8, 0.3] }}
                           transition={{ duration: 1, repeat: Infinity, ease: "easeInOut", delay: 0.3 }}
                         />
@@ -1130,7 +1057,7 @@ function AISidePanelInline(props: AISidePanelProps) {
           {/* Error state */}
           {aiChatBotState.error.isError && (
             <div className="flex items-center justify-center flex-1">
-              <div className="flex flex-col mx-auto w-full space-y-2 p-4 rounded-lg bg-red-50 outline outline-1 outline-red-200">
+              <div className="flex flex-col mx-auto w-full space-y-2 p-4 rounded-2xl bg-rose-500/10 ring-1 ring-inset ring-rose-400/30">
                 <AlertTriangle size={20} className="text-red-500" />
                 <div className="flex flex-col">
                   <h3 className="font-semibold text-red-800">
@@ -1139,44 +1066,35 @@ function AISidePanelInline(props: AISidePanelProps) {
                   <span className="text-red-700 text-sm">
                     {aiChatBotState.error.error_message}
                   </span>
+                  {aiChatBotState.messages.length > 0 && (
+                    <RetryButton onClick={retry} label={t('common.retry')} />
+                  )}
                 </div>
               </div>
             </div>
           )}
 
-          {/* Input Area */}
-          <div className="flex space-x-2 items-center pt-3">
-            <div className="shrink-0">
-              <UserAvatar
-                rounded="rounded-lg"
-                border="border-2"
-                width={35}
-                shadow="shadow-none"
-              />
-            </div>
-            <div className="w-full">
-              <input
-                onKeyDown={handleKeyDown}
-                onChange={handleChange}
-                disabled={isInputDisabled}
-                value={aiChatBotState.chatInputValue}
-                aria-label={t('ai.ask_ai_placeholder')}
-                placeholder={t('ai.ask_ai_placeholder')}
-                type="text"
-                className={AI_INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <button
-                type="button"
-                aria-label="Send message"
-                disabled={isInputDisabled}
-                className={AI_SEND_BUTTON_CLASS}
+          {/* Composer */}
+          <div className="relative pt-3">
+            <input
+              onKeyDown={handleKeyDown}
+              onChange={handleChange}
+              disabled={isInputDisabled}
+              value={aiChatBotState.chatInputValue}
+              aria-label={t('ai.ask_ai_placeholder')}
+              placeholder={t('ai.ask_ai_placeholder')}
+              type="text"
+              className={inputClass}
+            />
+            {aiChatBotState.isStreaming ? (
+              <StopButton onClick={stop} label={t('ai.stop_generating')} />
+            ) : (
+              <SendButton
+                disabled={isInputDisabled || !aiChatBotState.chatInputValue?.trim()}
                 onClick={() => sendMessage(aiChatBotState.chatInputValue)}
-              >
-                <MessageCircle size={20} />
-              </button>
-            </div>
+                label={t('ai.ask_ai')}
+              />
+            )}
           </div>
         </motion.div>
   )
@@ -1206,8 +1124,13 @@ const AISidePanelPlaceholder = (props: {
               delay: 0.17,
             }}
           >
-            <AIWelcomeLogo />
-            <p className="pt-3 text-lg font-semibold text-gray-800 flex flex-col justify-center items-center">
+            <Image
+              width={80}
+              className="mx-auto"
+              src={learnhouseAI_logo_black}
+              alt=""
+            />
+            <p className="pt-4 text-lg font-semibold text-gray-800 flex flex-col justify-center items-center gap-0.5">
               <span className="flex items-center space-x-2">
                 <span>{t('common.hello')}</span>
                 <UserAvatar rounded="rounded-lg" border="border-2" width={28} shadow="shadow-none" />
@@ -1227,7 +1150,7 @@ const AISidePanelPlaceholder = (props: {
               velocity: 2,
               delay: 0.27,
             }}
-            className="questions flex flex-col space-y-2 mx-auto pt-4"
+            className="questions flex flex-col items-center gap-2 mx-auto pt-5"
           >
             <AIChatPredefinedQuestion
               sendMessage={props.sendMessage}
@@ -1264,6 +1187,24 @@ export function useAIPanelMode() {
   return React.useContext(AIPanelModeContext)
 }
 
+// localStorage throws in Safari private mode / with storage blocked; the panel
+// preference is a convenience, so failures just fall back to defaults.
+function readPanelPref(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writePanelPref(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value)
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 // Hook to manage side panel localStorage persistence
 export function useAISidePanelPersistence() {
   const aiChatBotState = useAIChatBot() as AIChatBotStateTypes
@@ -1275,13 +1216,13 @@ export function useAISidePanelPersistence() {
   useEffect(() => {
     if (typeof window !== 'undefined' && isInitialMount.current) {
       // Restore mode preference first
-      const savedMode = localStorage.getItem('aiPanelMode') as AIPanelMode
+      const savedMode = readPanelPref('aiPanelMode') as AIPanelMode
       const restoredMode = (savedMode === 'side' || savedMode === 'hover') ? savedMode : 'side'
       setModeState(restoredMode)
 
       // Only restore panel open state if mode is 'side'
       if (restoredMode === 'side') {
-        const savedState = localStorage.getItem('aiSidePanelOpen')
+        const savedState = readPanelPref('aiSidePanelOpen')
         if (savedState === 'true') {
           dispatchAIChatBot({ type: 'setSidePanelOpen' })
         }
@@ -1293,14 +1234,14 @@ export function useAISidePanelPersistence() {
   // Save side panel state to localStorage when it changes (only in side mode)
   useEffect(() => {
     if (typeof window !== 'undefined' && !isInitialMount.current && mode === 'side') {
-      localStorage.setItem('aiSidePanelOpen', aiChatBotState?.isSidePanelOpen?.toString() || 'false')
+      writePanelPref('aiSidePanelOpen', aiChatBotState?.isSidePanelOpen?.toString() || 'false')
     }
   }, [aiChatBotState?.isSidePanelOpen, mode])
 
   const setMode = (newMode: AIPanelMode) => {
     setModeState(newMode)
     if (typeof window !== 'undefined') {
-      localStorage.setItem('aiPanelMode', newMode)
+      writePanelPref('aiPanelMode', newMode)
     }
   }
 
