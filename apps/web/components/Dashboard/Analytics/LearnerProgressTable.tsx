@@ -123,9 +123,9 @@ export default function LearnerProgressTable({ courseUUID }: { courseUUID?: stri
               <table className="w-full text-sm">
                 <caption className="sr-only">Employee enrollments and progress{courseUUID ? ' for this course' : ' across courses'}</caption>
                 <thead>
-                  <tr className="border-b border-gray-100 text-left text-xs text-gray-500">
+                  <tr className="border-b border-gray-100 text-start text-xs text-gray-500">
                     {['Employee', 'Course', 'Status', 'Progress', 'Assessments', 'Active time', 'Enrolled', 'Last activity'].map((heading) => (
-                      <th key={heading} scope="col" className="pb-3 pr-4 font-medium whitespace-nowrap">{heading}</th>
+                      <th key={heading} scope="col" className="pb-3 pe-4 font-medium whitespace-nowrap">{heading}</th>
                     ))}
                   </tr>
                 </thead>
@@ -135,21 +135,21 @@ export default function LearnerProgressTable({ courseUUID }: { courseUUID?: stri
                     const name = [row.first_name, row.last_name].filter(Boolean).join(' ') || row.username
                     return (
                       <tr key={`${row.user_id}-${row.trailrun_id || 'none'}`} className="border-b border-gray-100 last:border-0">
-                        <td className="py-4 pr-4 min-w-44">
+                        <td className="py-4 pe-4 min-w-44">
                           <Link href={`/dash/users/analytics/${row.user_id}`} className="font-medium text-gray-900 hover:underline">{name}</Link>
                           <div className="mt-1 text-xs text-gray-500">{row.email}</div>
                         </td>
-                        <td className="py-4 pr-4 min-w-48 max-w-80">
+                        <td className="py-4 pe-4 min-w-48 max-w-80">
                           {row.course_uuid ? <Link className="text-gray-700 hover:underline" href={`/dash/courses/course/${row.course_uuid.replace('course_', '')}/analytics`}>{row.course_name}</Link> : <span className="text-gray-500">{courseUUID ? 'This course' : 'No course enrollments'}</span>}
                         </td>
-                        <td className="py-4 pr-4 whitespace-nowrap"><span className={`inline-block rounded-full px-2 py-1 text-xs ${row.status === 'STATUS_COMPLETED' ? 'bg-green-50 text-green-700' : 'bg-gray-100 text-gray-600'}`}>{label}</span></td>
-                        <td className="py-4 pr-4 min-w-36">
+                        <td className="py-4 pe-4 whitespace-nowrap"><span className={`inline-block rounded-full px-2 py-1 text-xs ${row.status === 'STATUS_COMPLETED' ? 'bg-green-50 text-green-700' : 'bg-gray-100 text-gray-600'}`}>{label}</span></td>
+                        <td className="py-4 pe-4 min-w-36">
                           {row.trailrun_id ? <>
                             <div className="flex justify-between gap-3 text-xs"><span>{row.activities_completed} / {row.activities_total} lessons</span><strong>{row.progress_pct}%</strong></div>
                             <progress aria-label={`${name}: ${row.course_name} progress`} value={row.progress_pct} max={100} className="mt-2 h-1.5 w-full accent-blue-600" />
                           </> : <span className="text-gray-400">—</span>}
                         </td>
-                        <td className="py-4 pr-4 min-w-56">
+                        <td className="py-4 pe-4 min-w-56">
                           {row.assessments?.length ? <ul className="space-y-3">
                             {row.assessments.map((assessment) => (
                               <li key={assessment.assignment_uuid}>
@@ -167,11 +167,11 @@ export default function LearnerProgressTable({ courseUUID }: { courseUUID?: stri
                             ))}
                           </ul> : <span className="text-xs text-gray-500">No published assessment</span>}
                         </td>
-                        <td className="py-4 pr-4 whitespace-nowrap">
+                        <td className="py-4 pe-4 whitespace-nowrap">
                           <div className="font-medium text-gray-800">{formatStudyTime(row.active_seconds)}</div>
                           {row.active_seconds != null && <div className="mt-1 text-xs text-gray-500">{row.partially_tracked ? (row.study_completed_at ? 'At completion · Partially tracked' : 'So far · Partially tracked') : row.study_completed_at ? 'At completion' : 'So far'}</div>}
                         </td>
-                        <td className="py-4 pr-4 whitespace-nowrap text-xs text-gray-500">{date(row.enrolled_at)}</td>
+                        <td className="py-4 pe-4 whitespace-nowrap text-xs text-gray-500">{date(row.enrolled_at)}</td>
                         <td className="py-4 whitespace-nowrap text-xs text-gray-500">{date(row.last_activity_at, true)}</td>
                       </tr>
                     )

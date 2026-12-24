@@ -58,7 +58,7 @@ async def _enforce_plan(org_id: int, db_session: AsyncSession) -> None:
     """Self-hosted learning records are core analytics; retain SaaS plan checks."""
     from src.security.features_utils.plan_check import _check_mode_bypass
 
-    bypass = _check_mode_bypass("analytics")
+    bypass = _check_mode_bypass("Vizmo learner records")
     if bypass is None:  # SaaS mode: enforce plan
         current_plan = await get_org_plan(org_id, db_session)
         if not plan_meets_requirement(current_plan, "pro"):
@@ -410,7 +410,7 @@ async def export_audit(
         return {"data": dossiers}
 
     # CSV: stream normalized rows across all requested students.
-    def generate():
+    def csv_rows():
         buffer = io.StringIO()
         writer = csv.DictWriter(buffer, fieldnames=_CSV_COLUMNS)
         writer.writeheader()
@@ -429,7 +429,7 @@ async def export_audit(
         else f"audit-{len(scoped_ids)}-users.csv"
     )
     return StreamingResponse(
-        generate(),
+        csv_rows(),
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

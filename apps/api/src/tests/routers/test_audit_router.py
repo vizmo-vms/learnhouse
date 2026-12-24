@@ -561,7 +561,7 @@ class TestPlanAndTargetGuards:
 
         db.add(User(
             id=50, username="ops", first_name="", last_name="", email="ops@test.com",
-            password="x", user_uuid="user_ops", is_superadmin=True,
+            password="x", user_uuid="user_ops", is_backoffice_staff=True,
         ))
         await db.commit()
         with _bypass_plan():

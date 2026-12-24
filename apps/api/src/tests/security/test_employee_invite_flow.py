@@ -195,3 +195,16 @@ async def test_accepted_email_invite_does_not_reapply_a_removed_group(db, org):
     with patch("src.services.orgs.invites.get_learnhouse_config", return_value=config), patch("redis.Redis.from_url", return_value=redis):
         assert await resolve_org_invitation(Mock(), org, "employee@vizmo.in", None, AnonymousUser(), db, existing_member=True) == (None, None)
     redis.scan_iter.assert_not_called()
+
+
+def test_personal_invite_requires_google_session(employee_boundary):
+    from src.security.session_context import SessionProvenance
+    from src.services.security.email_domains import enforce_invite_session
+
+    employee = SimpleNamespace(email="employee@vizmo.in")
+    with patch("src.security.session_context.get_session_provenance", return_value=SessionProvenance(amr="password")):
+        with pytest.raises(HTTPException) as exc:
+            enforce_invite_session(employee)
+        assert exc.value.status_code == 403
+    with patch("src.security.session_context.get_session_provenance", return_value=SessionProvenance(amr="google")):
+        enforce_invite_session(employee)

@@ -114,23 +114,23 @@ export default function PostgresOverview() {
             >
               <table className="w-full text-sm">
                 <thead className="sticky top-0 z-10 bg-white">
-                  <tr className="text-left text-xs text-gray-400 border-b border-gray-100">
+                  <tr className="text-start text-xs text-gray-400 border-b border-gray-100">
                     <th className="pb-3 font-medium">Course</th>
-                    <th className="pb-3 font-medium text-right">Enrollments</th>
-                    <th className="pb-3 font-medium text-right">Completions</th>
-                    <th className="pb-3 font-medium text-right">Avg. progress</th>
+                    <th className="pb-3 font-medium text-end">Enrollments</th>
+                    <th className="pb-3 font-medium text-end">Completions</th>
+                    <th className="pb-3 font-medium text-end">Avg. progress</th>
                   </tr>
                 </thead>
                 <tbody>
                   {overview.courses.map((course) => (
                     <tr key={course.course_uuid} className="border-b border-gray-50 last:border-0">
-                      <td className="py-3 pr-4">
+                      <td className="py-3 pe-4">
                         <Link className="font-medium text-gray-800 hover:underline" href={`/dash/courses/course/${course.course_uuid.replace('course_', '')}/analytics`}>{course.name}</Link>
                         <div className="text-xs text-gray-400">{course.activities} activities · {course.published ? 'Published' : 'Draft'}</div>
                       </td>
-                      <td className="py-3 text-right text-gray-600">{number(course.enrollments)}</td>
-                      <td className="py-3 text-right text-gray-600">{number(course.completions)}</td>
-                      <td className="py-3 text-right font-medium text-gray-700">{number(course.average_progress)}%</td>
+                      <td className="py-3 text-end text-gray-600">{number(course.enrollments)}</td>
+                      <td className="py-3 text-end text-gray-600">{number(course.completions)}</td>
+                      <td className="py-3 text-end font-medium text-gray-700">{number(course.average_progress)}%</td>
                     </tr>
                   ))}
                 </tbody>

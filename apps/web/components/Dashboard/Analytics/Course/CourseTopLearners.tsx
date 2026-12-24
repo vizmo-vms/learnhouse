@@ -29,7 +29,7 @@ function LearnerRow({
   index: number
   users: Record<number, any>
   compact?: boolean
-  t: (key: string, options?: any) => string
+  t: import('i18next').TFunction
 }) {
   const user = users[row.user_id]
   const name = user
@@ -44,7 +44,7 @@ function LearnerRow({
       {index < 3 ? (
         <Medal size={compact ? 16 : 20} weight="fill" className={RANK_COLORS[index]} />
       ) : (
-        <span className={`${compact ? 'text-[10px] w-4' : 'text-xs w-5'} text-gray-400 text-right font-medium`}>
+        <span className={`${compact ? 'text-[10px] w-4' : 'text-xs w-5'} text-gray-400 text-end font-medium`}>
           {index + 1}
         </span>
       )}
@@ -87,7 +87,7 @@ function TopLearnersModalContent({
 }: {
   rows: any[]
   users: Record<number, any>
-  t: (key: string, options?: any) => string
+  t: import('i18next').TFunction
 }) {
   const pg = usePagination(rows, 10)
 

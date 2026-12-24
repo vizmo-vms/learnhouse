@@ -7,7 +7,7 @@ import { useLHSession } from '@components/Contexts/LHSessionContext'
 import { useOrg } from '@components/Contexts/OrgContext'
 import { fullName, fmtDateTime, fmtDate, fmtDuration } from './format'
 
-type Fmt = 'csv' | 'json' | 'pdf'
+export type Fmt = 'csv' | 'json' | 'pdf'
 
 interface Props {
   userIds: number[]
@@ -174,32 +174,18 @@ async function buildPdf(dossiers: any[]) {
   pdf.save(name)
 }
 
-export default function UserAuditExport({ userIds, days = 365, defaultDossier, label }: Props) {
-  const { t } = useTranslation()
+export function useAuditExport({ userIds, days = 365, defaultDossier }: Props) {
   const session = useLHSession() as any
   const org = useOrg() as any
   const token = session?.data?.tokens?.access_token
   const orgId = org?.id
 
-  const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [includeRaw, setIncludeRaw] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    function onOutside(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', onOutside)
-    return () => document.removeEventListener('mousedown', onOutside)
-  }, [])
-
   const ids = userIds.filter((id) => !!id)
 
-  async function handle(fmt: Fmt) {
+  async function run(fmt: Fmt, includeRaw = false) {
     if (!orgId || !token || busy || ids.length === 0) return
     setBusy(true)
-    setOpen(false)
     try {
       const params = new URLSearchParams({
         org_id: String(orgId),
@@ -248,11 +234,34 @@ export default function UserAuditExport({ userIds, days = 365, defaultDossier, l
     }
   }
 
+  return { run, busy, disabled: busy || ids.length === 0 || !orgId || !token }
+}
+
+export default function UserAuditExport({ label, ...props }: Props) {
+  const { t } = useTranslation()
+  const { run, busy, disabled } = useAuditExport(props)
+  const [open, setOpen] = useState(false)
+  const [includeRaw, setIncludeRaw] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    function onOutside(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onOutside)
+    return () => document.removeEventListener('mousedown', onOutside)
+  }, [])
+
+  function handle(fmt: Fmt) {
+    setOpen(false)
+    void run(fmt, includeRaw)
+  }
+
   return (
     <div ref={ref} className="relative flex-shrink-0">
       <button
         onClick={() => setOpen((o) => !o)}
-        disabled={busy || ids.length === 0}
+        disabled={disabled}
         className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg bg-gray-900 text-white hover:bg-gray-800 transition-colors disabled:opacity-50"
       >
         <Download size={15} />

@@ -24,7 +24,7 @@ from src.security.org_auth import enforce_org_mfa
 from src.security.session_context import refuse_outside_held_org
 from src.security.features_utils.plan_check import get_org_plan
 from src.security.features_utils.plans import plan_meets_requirement
-from src.security.superadmin import is_user_superadmin
+from src.security.backoffice import is_user_backoffice_staff
 from src.services.analytics.analytics import track
 from src.services.analytics.cache import get_cached_result, set_cached_result
 from src.services.analytics.enrichment import enrich_with_metadata
@@ -215,7 +215,7 @@ async def _verify_org_membership(user_id: int, org_id: int, db_session: AsyncSes
     Superadmins bypass this check (they have access to all organizations).
     """
     refuse_outside_held_org(org_id)
-    if await is_user_superadmin(user_id, db_session):
+    if await is_user_backoffice_staff(user_id, db_session):
         return
 
     membership = (await db_session.execute(
@@ -238,7 +238,7 @@ async def _verify_org_admin(user_id: int, org_id: int, db_session: AsyncSession)
     Superadmins bypass this check.
     """
     refuse_outside_held_org(org_id)
-    if await is_user_superadmin(user_id, db_session):
+    if await is_user_backoffice_staff(user_id, db_session):
         return
 
     # Get the user's role in this specific org

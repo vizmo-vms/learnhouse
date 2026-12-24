@@ -42,3 +42,15 @@ def enforce_google_org_join() -> None:
     # /auth/oauth, rather than trusting an old password or legacy session.
     if os.environ.get("LEARNHOUSE_GOOGLE_WORKSPACE_DOMAIN", "").strip():
         raise HTTPException(status_code=403, detail="Please open your invitation and use Google sign-in to join.")
+
+
+def enforce_invite_session(current_user) -> None:
+    """Personal and inbox invitations require a Google session on Workspace installs."""
+    from src.security.session_context import AUTH_METHOD_GOOGLE, get_session_provenance
+
+    if not os.environ.get("LEARNHOUSE_GOOGLE_WORKSPACE_DOMAIN", "").strip():
+        return
+    enforce_allowed_email_domain(current_user.email)
+    provenance = get_session_provenance()
+    if not provenance or provenance.amr != AUTH_METHOD_GOOGLE:
+        enforce_google_org_join()

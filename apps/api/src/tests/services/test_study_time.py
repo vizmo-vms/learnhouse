@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlmodel import select
 
 from src.db.courses.study_time import CourseStudyTime, CourseStudySession
-from src.db.users import APITokenUser, SuperadminAPITokenUser
+from src.db.users import APITokenUser, BackofficeAPITokenUser
 from src.services.courses import study_time
 from src.tests.security.test_course_management_access import restrict_course
 
@@ -103,7 +103,7 @@ async def test_inaccessible_course_cannot_record_time(db, activity, course, org,
     assert not (await db.execute(select(CourseStudyTime))).scalars().all()
 
 
-@pytest.mark.parametrize("principal", [APITokenUser(org_id=1, id=2), SuperadminAPITokenUser(id=2)])
+@pytest.mark.parametrize("principal", [APITokenUser(org_id=1, id=2), BackofficeAPITokenUser(id=2)])
 async def test_api_tokens_cannot_impersonate_learner_time(db, activity, mock_request, clock, principal):
     with pytest.raises(HTTPException) as error:
         await record(db, principal, mock_request, activity, uuid4(), 0)
